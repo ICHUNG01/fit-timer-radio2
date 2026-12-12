@@ -23,3 +23,5 @@ V4: PCM WAV cues, gesture unlock, cue test and independent volume controls. iOS 
 V6: English synthetic female voice for all seven cues; retains V5 Web Audio playback and volume controls.
 
 V7: energetic synthetic English female coach cues, faster delivery and compressed audio; existing playback controls retained.
+
+V8: softer, brighter synthetic English female cues (158 words/minute); playback and volume settings unchanged.
