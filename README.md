@@ -17,3 +17,5 @@
 - ICRT 試用公開目錄串流 `https://stream.rcs.revma.com/nkdfurztxp3vv`，未經 iPhone 實機驗證，可能因網址變更或跨站/格式限制失敗。
 - 提示音改用本地 MP3 與 Web Audio API，避免系統語音合成搶占音訊。首次點擊會啟用 AudioContext；實際混音仍需 iPhone Safari 實機驗證。若系統中斷音訊，仍保留電台自動恢復機制。
 - 切出畫面或鎖屏時 iOS 可能暫停 PyScript 計時/音訊，因此建議保持計時器在前景。
+
+V4: PCM WAV cues, gesture unlock, cue test and independent volume controls. iOS Safari may ignore HTML audio volume.

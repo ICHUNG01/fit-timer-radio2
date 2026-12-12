@@ -421,74 +421,75 @@ select.addEventListener('change', onStationChange);
    iPhone / Safari 相容性修改
 ===================================================== */
 
-// 預先下載短語音；不使用 iOS 系統 speechSynthesis。
-const cueFiles = {
-  Ready: 'ready', Go: 'go', Rest: 'rest',
-  'Workout complete': 'done', '3': '3', '2': '2', '1': '1'
-};
-const cueDownloads = Object.fromEntries(Object.entries(cueFiles).map(([key, file]) => [
-  key, fetch(`./sounds/${file}.mp3`).then(response => {
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.arrayBuffer();
-  }).catch(error => { console.warn('提示音下載失敗', error); return null; })
-]));
-let cueContext = null;
-let cueGain = null;
-let cueBuffers = {};
-let cueSource = null;
-let cueVersion = 0;
-
+// Uncompressed PCM WAV cues, avoiding MP3-specific decoder issues.
+const cueFiles = {Ready:'ready',Go:'go',Rest:'rest','Workout complete':'done','3':'3','2':'2','1':'1'};
+const cueStatus = document.getElementById('cue-status');
+const cueVolume = document.getElementById('cue-volume');
+const radioVolume = document.getElementById('radio-volume');
+function cueMessage(message) { cueStatus.textContent = message; }
+function setRadioVolume() {
+  audio.volume = Number(radioVolume.value)/100;
+  document.getElementById('radio-volume-value').textContent = radioVolume.value+'%';
+}
+radioVolume.addEventListener('input',setRadioVolume); setRadioVolume();
+const cueDownloads = Object.fromEntries(Object.entries(cueFiles).map(([key,file]) => [key,
+  fetch(`./sounds/${file}.wav?v=4`).then(r=>{if(!r.ok) throw Error(`HTTP ${r.status}`);return r.arrayBuffer();})
+  .catch(e=>{cueMessage('提示音載入失敗：'+e.message);return null;})]));
+let cueContext, cueGain, cueSource, resumePromise;
+let cueVersion=0;
+const cueBuffers={};
+function setCueVolume() {
+  if(cueGain) cueGain.gain.value=Number(cueVolume.value)/100;
+  document.getElementById('cue-volume-value').textContent=cueVolume.value+'%';
+}
+cueVolume.addEventListener('input',setCueVolume);
 function unlockCues() {
   try {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    if (!cueContext) {
-      cueContext = new AudioContextClass();
-      cueGain = cueContext.createGain();
-      cueGain.gain.value = 0.85;
-      cueGain.connect(cueContext.destination);
-      for (const [key, download] of Object.entries(cueDownloads)) {
-        cueBuffers[key] = download.then(bytes => bytes && cueContext.decodeAudioData(bytes.slice(0)))
-          .catch(error => { console.warn('提示音解碼失敗', error); return null; });
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) throw Error('瀏覽器不支援 Web Audio');
+    if(!cueContext) {
+      cueContext=new AC(); cueGain=cueContext.createGain();
+      const limiter=cueContext.createDynamicsCompressor();
+      limiter.threshold.value=-3; limiter.ratio.value=12;
+      cueGain.connect(limiter); limiter.connect(cueContext.destination); setCueVolume();
+      for(const [key,download] of Object.entries(cueDownloads)) {
+        cueBuffers[key]=download.then(bytes=>{
+          if(!bytes) throw Error('語音檔不存在');
+          return cueContext.decodeAudioData(bytes.slice(0));
+        }).catch(e=>{cueMessage('提示音解碼失敗：'+e.message);return null;});
       }
     }
-    if (cueContext.state !== 'running') {
-      cueContext.resume().catch(error => console.warn('提示音啟用失敗', error));
-    }
-  } catch (error) { console.warn('Web Audio 初始化失敗', error); }
+    if(cueContext.state!=='running') {
+      resumePromise=cueContext.resume().catch(e=>{cueMessage('音訊啟用失敗：'+e.message);});
+      // Start a silent buffer synchronously within the trusted gesture.
+      const silent=cueContext.createBufferSource();
+      silent.buffer=cueContext.createBuffer(1,1,22050);
+      silent.connect(cueGain); silent.onended=()=>silent.disconnect(); silent.start();
+    } else { resumePromise=Promise.resolve(); }
+  } catch(e) { cueMessage('音訊初始化失敗：'+e.message); }
 }
-// 在使用者手勢內啟用，必須早於 PyScript 的 click handler。
-document.addEventListener('click', unlockCues, true);
-document.addEventListener('touchend', unlockCues, { capture: true, passive: true });
-
-window.timerCancelCue = () => {
+document.addEventListener('click',unlockCues,true);
+window.timerCancelCue=()=>{
   cueVersion++;
-  if (cueSource) {
-    try { cueSource.stop(); } catch (_) {}
-    cueSource = null;
-  }
+  if(cueSource){try{cueSource.stop();}catch(_){} cueSource=null;}
 };
-
-window.timerSpeak = async (message) => {
-  const key = String(message);
-  if (!cueContext || !cueBuffers[key]) return;
-  const version = ++cueVersion;
+window.timerSpeak=async(message)=>{
+  const key=String(message), version=++cueVersion;
   try {
-    const buffer = await cueBuffers[key];
-    if (!buffer || version !== cueVersion || cueContext.state !== 'running') return;
-    if (cueSource) { try { cueSource.stop(); } catch (_) {} }
-    const source = cueContext.createBufferSource();
-    source.buffer = buffer;
-    source.connect(cueGain);
-    cueSource = source;
-    source.onended = () => {
-      source.disconnect();
-      if (cueSource === source) cueSource = null;
-    };
-    source.start();
-    // 不暫停、不重設、不重新連接 radio-audio。
-  } catch (error) { console.warn('提示音播放失敗', error); }
+    if(!cueContext) unlockCues();
+    if(!cueContext || !cueBuffers[key]) throw Error('請按測試提示音啟用音訊');
+    await Promise.race([resumePromise||Promise.resolve(),new Promise((_,reject)=>setTimeout(()=>reject(Error('請按測試提示音重新啟用')),2000))]);
+    const buffer=await cueBuffers[key];
+    if(version!==cueVersion) return;
+    if(!buffer || cueContext.state!=='running') throw Error('音訊尚未啟用，請按測試提示音');
+    if(cueSource){try{cueSource.stop();}catch(_){}}
+    const source=cueContext.createBufferSource(); source.buffer=buffer;
+    source.connect(cueGain); cueSource=source;
+    source.onended=()=>{source.disconnect();if(cueSource===source)cueSource=null;};
+    source.start(); cueMessage('提示音：'+key);
+  }catch(e){if(version===cueVersion)cueMessage('提示音播放失敗：'+e.message);}
 };
+document.getElementById('cue-test').addEventListener('click',()=>window.timerSpeak('Ready'));
 
 /* =====================================================
    Audio Session 狀態監聽
